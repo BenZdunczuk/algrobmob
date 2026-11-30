@@ -1,6 +1,5 @@
 #!/usr/bin/env python
 
-# run: python3 subscriber_scan.py 5  (where 5 is robot number)
 import sys
 import numpy as np
 
@@ -33,7 +32,7 @@ def yaw_from_quaternion(quaternion):
 def callback_pose(msg):
     print(f"Tag_pose: x: {msg.x}, y: {msg.y}, z: {msg.z}, qf: {msg.qf}")
 
-def callback_pioneer_odom(self, msg: Odometry):
+def callback_pioneer_odom(msg: Odometry):
     p = msg.pose.pose.position
     yaw = yaw_from_quaternion(msg.pose.pose.orientation)
     print(f"Odom: x: {p.x:.3f}, y: {p.y:.3f}, kąt: {yaw:.3f}")
@@ -52,7 +51,7 @@ def callback_status(msg):
             kotwice.append(kotwica)
     loc = LavenbergMarquadtLocalization('1419')
     pos = loc.get_position(kotwice)
-    print(pos)
+    print(f'Pozycja (x,y,z): {pos}')
 
 def main(args=None):
     if len(sys.argv) < 2:
