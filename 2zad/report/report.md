@@ -2,8 +2,8 @@
 
 ### Autorzy
 
-- autor1
-- 
+- Beniamin Zduńczuk
+- Michał Owczarczyk
 
 ## Wyniki
 

@@ -1,71 +1,99 @@
-#!/usr/bin/env python
-
-# run: python3 subscriber_scan.py 5  (where 5 is robot number)
+#!/usr/bin/env python3
 import sys
-import rclpy
 import math
+import rclpy
+import numpy as np
 from rclpy.node import Node
+from nav_msgs.msg import Odometry
 from sensor_msgs.msg import JointState
 
-left_wheel_vel = 0.0
-right_wheel_vel = 0.0
+def yaw_from_quaternion(quaternion):
+    """
+    Converts quaternion (w in last place) to yaw angle
+    quaternion = [x, y, z, w]
 
-wheel_diameter = 0.195 # m
-wheel_distance = 0.381 # m
+    modified from
+    https://gist.github.com/salmagro/2e698ad4fbf9dae40244769c5ab74434
+    """
+    x = quaternion.x
+    y = quaternion.y
+    z = quaternion.z
+    w = quaternion.w
 
-prev_x = 0
-prev_y = 0
-prev_theta = 0
+    siny_cosp = 2 * (w * z + x * y)
+    cosy_cosp = 1 - 2 * (y * y + z * z)
+    yaw = np.arctan2(siny_cosp, cosy_cosp)
 
-x=0
-y=0
-theta=0
+    return yaw
 
-delta_t = 0.1
-
-def update(prev_x,prev_y,prev_theta,left_wheel_vel,right_wheel_vel,delta_t):
-    velocity_L = left_wheel_vel*wheel_diameter
-    velocity_R = right_wheel_vel*wheel_diameter
-
-    lin_vel = (velocity_L + velocity_R)/2
-    ang_vel = (velocity_L - velocity_R)/wheel_distance
-
-    x = prev_x + lin_vel*math.cos(prev_theta)*delta_t
-    y = prev_y + lin_vel*math.sin(prev_theta)*delta_t
-    theta = prev_theta + ang_vel*delta_t
-
-    return x,y,theta
+VEL_TO_MS = 0.001       # [m -> mm]
+WHEEL_DISTANCE = 0.330  # [m]
 
 
-def callback(msg):
-    global prev_x, prev_y, prev_theta
-    joint_vel=list(msg.velocity)
+def wheel_velocities(msg):
+    try:
+        return (msg.velocity[msg.name.index('left_wheel_joint')],
+                msg.velocity[msg.name.index('right_wheel_joint')])
+    except ValueError:
+        return msg.velocity[0], msg.velocity[1]
 
-    x,y,theta = update(prev_x,prev_y,prev_theta,joint_vel[0],joint_vel[1],delta_t)
 
-    print(f"Pozycja x: {x}, pozycja y: {y}, kąt obrotu: {theta}.")
+class VelocityOdometry:
+    def __init__(self, x0=0.0, y0=0.0, theta0=0.0):
+        self.x = x0
+        self.y = y0
+        self.theta = theta0
+        self.last_time = None
 
-    prev_x = x
-    prev_y = y
-    prev_theta = theta
+    def get_pos(self, vel_l, vel_r, t):
+        if self.last_time is not None and t > self.last_time:
+            dt = t - self.last_time
+            v_l = vel_l * VEL_TO_MS
+            v_r = vel_r * VEL_TO_MS
+            lin_vel = (v_r + v_l) / 2.0
+            ang_vel = (v_r - v_l) / WHEEL_DISTANCE
+
+            self.x += lin_vel * math.cos(self.theta) * dt
+            self.y += lin_vel * math.sin(self.theta) * dt
+            self.theta = math.atan2(math.sin(self.theta + ang_vel * dt),
+                                    math.cos(self.theta + ang_vel * dt))
+        self.last_time = t
+        return self.x, self.y, self.theta
+
+
+class OdometryVelocityNode(Node):
+    def __init__(self, robot_nr):
+        super().__init__('wheel_odometry')
+        self.odom = VelocityOdometry()
+        self.create_subscription(JointState, f"/pioneer{robot_nr}/joint_states", self.callback_joints, 10)
+        self.create_subscription(Odometry, f"/pioneer{robot_nr}/odom", self.callback_pioneer_odom, 10)
+
+    def callback_joints(self, msg: JointState):
+        t = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        x, y, theta = self.odom.get_pos(*wheel_velocities(msg), t)
+        print(f"Pozycja x: {x:.3f}, y: {y:.3f}, kąt: {theta:.3f}")
+
+    def callback_pioneer_odom(self, msg: Odometry):
+        p = msg.pose.pose.position
+        yaw = yaw_from_quaternion(msg.pose.pose.orientation)
+        print(f"Odom: x: {p.x:.3f}, y: {p.y:.3f}, kąt: {yaw:.3f}")
+
 
 def main(args=None):
     if len(sys.argv) < 2:
-        sys.stderr.write('Usage: sys.argv[0] \n')
+        sys.stderr.write(f'Użycie: python3 {sys.argv[0]} <numer_robota>\n')
         sys.exit(1)
-    rclpy.init()
-    nr=sys.argv[1]
 
-    node = Node('listener')
+    rclpy.init(args=args)
+    node = OdometryVelocityNode(sys.argv[1])
 
-    # Subscribe topics and bind with callback functions
-    node.create_subscription(JointState, f"/pioneer{nr}/joint_states", callback, 10)
-
-    # spin(node) simply keeps python from exiting until this node is stopped
-    rclpy.spin(node)
-
-    node.destroy_node()
-    rclpy.shutdown()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
 
 if __name__ == '__main__':
     main()
